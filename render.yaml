@@ -1,0 +1,27 @@
+# Settings Render reads when you choose New > Blueprint. The steps are in README.md.
+services:
+  - type: web
+    name: worktable
+    runtime: node
+    plan: 0.5c-512mb # the smallest paid plan. The free one has no disk and can't send email.
+    region: singapore # or frankfurt, virginia, ohio, oregon. It can't be changed later.
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /api/boot
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 5 # can be increased later, but not reduced
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /var/data
+      - key: TZ
+        value: Asia/Kolkata # used for due-date reminders
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      - key: SETUP_CODE
+        generateValue: true

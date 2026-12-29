@@ -1,0 +1,20 @@
+{
+  "name": "worktable",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Team work management: boards, tasks, automations and dashboards",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/app.test.js"
+  },
+  "dependencies": {
+    "@fontsource-variable/hanken-grotesk": "^6.0.1",
+    "htm": "^3.1.1",
+    "nodemailer": "^11.4.1",
+    "preact": "^11.3.0"
+  }
+}
