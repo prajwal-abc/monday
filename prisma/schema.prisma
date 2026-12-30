@@ -1,0 +1,308 @@
+// Times are milliseconds since 1970. Text columns with a JSON default hold JSON.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model settings {
+  key   String  @id
+  value String?
+}
+
+model users {
+  id            String          @id
+  email         String          @unique
+  name          String
+  title         String?         @default("")
+  color         String?
+  password      String
+  role          String
+  status        String          @default("active")
+  prefs         String          @default("{}")
+  created_at    BigInt?
+  last_seen     BigInt?
+  sessions      sessions[]
+  resets        resets[]
+  board_members board_members[]
+  notifications notifications[]
+}
+
+model sessions {
+  token      String  @id
+  user_id    String
+  expires_at BigInt?
+  user       users   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+}
+
+model invites {
+  id         String  @id
+  email      String
+  role       String
+  token      String  @unique
+  board_id   String?
+  invited_by String?
+  created_at BigInt?
+  expires_at BigInt?
+}
+
+model resets {
+  token      String  @id
+  user_id    String
+  expires_at BigInt?
+  user       users   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+}
+
+model workspaces {
+  id       String   @id
+  name     String
+  color    String?
+  position Float?
+  boards   boards[]
+}
+
+model boards {
+  id            String          @id
+  workspace_id  String
+  name          String
+  description   String?         @default("")
+  privacy       String          @default("open")
+  created_by    String?
+  created_at    BigInt?
+  deleted_at    BigInt?
+  workspace     workspaces      @relation(fields: [workspace_id], references: [id], onDelete: Restrict)
+  board_members board_members[]
+  favorites     favorites[]
+  columns       columns[]
+  groups        groups[]
+  items         items[]
+  activity      activity[]
+  views         views[]
+  automations   automations[]
+}
+
+model board_members {
+  board_id String
+  user_id  String
+  role     String
+  board    boards @relation(fields: [board_id], references: [id], onDelete: Cascade)
+  user     users  @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@id([board_id, user_id])
+  @@index([user_id])
+}
+
+model favorites {
+  user_id  String
+  board_id String
+  board    boards @relation(fields: [board_id], references: [id], onDelete: Cascade)
+
+  @@id([user_id, board_id])
+}
+
+model columns {
+  id         String  @id
+  board_id   String
+  type       String
+  title      String
+  settings   String  @default("{}")
+  width      Int?
+  position   Float?
+  deleted_at BigInt?
+  board      boards  @relation(fields: [board_id], references: [id], onDelete: Cascade)
+
+  @@index([board_id])
+}
+
+model groups {
+  id         String  @id
+  board_id   String
+  title      String
+  color      String?
+  position   Float?
+  deleted_at BigInt?
+  board      boards  @relation(fields: [board_id], references: [id], onDelete: Cascade)
+  items      items[]
+
+  @@index([board_id])
+}
+
+model items {
+  id          String    @id
+  board_id    String
+  group_id    String
+  parent_id   String?
+  name        String
+  vals        String    @default("{}")
+  position    Float?
+  created_by  String?
+  created_at  BigInt?
+  updated_by  String?
+  updated_at  BigInt?
+  archived_at BigInt?
+  deleted_at  BigInt?
+  board       boards    @relation(fields: [board_id], references: [id], onDelete: Cascade)
+  group       groups    @relation(fields: [group_id], references: [id], onDelete: Cascade)
+  parent      items?    @relation("subtasks", fields: [parent_id], references: [id], onDelete: Cascade)
+  subtasks    items[]   @relation("subtasks")
+  updates     updates[]
+  files       files[]
+
+  @@index([board_id])
+  @@index([group_id])
+  @@index([parent_id])
+}
+
+model updates {
+  id         String    @id
+  item_id    String
+  parent_id  String?
+  user_id    String
+  body       String
+  mentions   String    @default("[]")
+  likes      String    @default("[]")
+  created_at BigInt?
+  edited_at  BigInt?
+  item       items     @relation(fields: [item_id], references: [id], onDelete: Cascade)
+  parent     updates?  @relation("replies", fields: [parent_id], references: [id], onDelete: Cascade)
+  replies    updates[] @relation("replies")
+
+  @@index([item_id])
+  @@index([parent_id])
+}
+
+model files {
+  id         String  @id
+  item_id    String
+  column_id  String?
+  name       String
+  mime       String?
+  size       Int?
+  user_id    String?
+  created_at BigInt?
+  item       items   @relation(fields: [item_id], references: [id], onDelete: Cascade)
+
+  @@index([item_id])
+}
+
+/// The contents of uploaded files, in pieces small enough for one Vercel request.
+/// Pieces arrive before the row in "files" exists, so nothing links the two.
+model file_chunks {
+  file_id    String
+  n          Int
+  user_id    String
+  item_id    String
+  data       Bytes
+  created_at BigInt
+
+  @@id([file_id, n])
+}
+
+model activity {
+  id         BigInt  @id @default(autoincrement())
+  board_id   String
+  item_id    String?
+  item_name  String?
+  user_id    String?
+  auto       Int?    @default(0)
+  kind       String
+  field      String?
+  old        String?
+  new        String?
+  created_at BigInt?
+  board      boards  @relation(fields: [board_id], references: [id], onDelete: Cascade)
+
+  @@index([board_id, id])
+  @@index([item_id])
+}
+
+model notifications {
+  id         BigInt  @id @default(autoincrement())
+  user_id    String
+  kind       String?
+  text       String?
+  board_id   String?
+  item_id    String?
+  actor_id   String?
+  read_at    BigInt?
+  created_at BigInt?
+  user       users   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, id])
+}
+
+model views {
+  id         String  @id
+  board_id   String
+  name       String
+  type       String
+  config     String  @default("{}")
+  position   Float?
+  form_token String? @unique
+  board      boards  @relation(fields: [board_id], references: [id], onDelete: Cascade)
+
+  @@index([board_id])
+}
+
+model automations {
+  id         String  @id
+  board_id   String
+  trigger    String
+  condition  String?
+  actions    String
+  enabled    Int?    @default(1)
+  runs       Int?    @default(0)
+  last_run   BigInt?
+  created_by String?
+  created_at BigInt?
+  board      boards  @relation(fields: [board_id], references: [id], onDelete: Cascade)
+
+  @@index([board_id])
+}
+
+/// Reminders and date automations already sent, so each happens once.
+model fired {
+  key String  @id
+  at  BigInt?
+}
+
+model dashboards {
+  id         String  @id
+  name       String
+  widgets    String  @default("[]")
+  created_by String?
+  created_at BigInt?
+}
+
+model emails {
+  id         BigInt  @id @default(autoincrement())
+  to_addr    String?
+  subject    String?
+  status     String?
+  error      String?
+  created_at BigInt?
+}
+
+/// What changed recently. Open browsers ask for anything newer than the last id they saw.
+model events {
+  id         BigInt  @id @default(autoincrement())
+  type       String
+  board_id   String?
+  user_id    String?
+  created_at BigInt
+
+  @@index([created_at])
+}
+
+/// Recent sign-in and form attempts, for slowing down guessing.
+model attempts {
+  id  BigInt @id @default(autoincrement())
+  key String
+  at  BigInt
+
+  @@index([key, at])
+}

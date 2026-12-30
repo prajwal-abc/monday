@@ -27,6 +27,7 @@ export async function api(method, path, body) {
   } catch { throw new Error("Can't reach the server. Check your connection and try again."); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { if (res.status === 401 && S.me) { S.me = null; loadHome(); } const e = new Error(data.error || 'Something went wrong.'); e.status = res.status; throw e; }
+  if (method !== 'GET') checkSoon();
   return data;
 }
 let busy = 0, stale = false;
@@ -76,20 +77,36 @@ export async function loadBoard(id = S.board?.board.id) {
   } catch (e) { if (mine !== seq) return; if (S.board?.board.id !== id || e.status === 404) { S.board = null; S.boardError = e.message; } }
   emit();
 }
-let source, homeTimer, boardTimer;
-function listen() {
-  if (source && source.readyState !== 2) return;
-  source = new EventSource('/api/events');
-  let dropped = false;
-  source.onerror = () => { dropped = true; };
-  source.onopen = () => { if (dropped) { dropped = false; loadHome(); loadBoard(); } };
-  source.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    if (m.type === 'board') { S.tick++; if (m.id === S.board?.board.id) { clearTimeout(boardTimer); boardTimer = setTimeout(loadBoard, 120); } else emit(); }
-    else { clearTimeout(homeTimer); homeTimer = setTimeout(() => { S.tick++; loadHome(); }, 120); }
-  };
+// Asks the server what changed: every 5 seconds while someone is working, every 20 when they pause, and not at all in a hidden tab.
+let listening = false, checkTimer, checking = false, again = false, since = 0, checkedAt = 0, activeAt = Date.now();
+const checkIn = (ms) => { clearTimeout(checkTimer); if (listening) checkTimer = setTimeout(check, ms); };
+const checkSoon = () => { if (checking) again = true; else checkIn(60); };
+async function check() {
+  if (checking || document.hidden) return;
+  checking = true; again = false;
+  try {
+    const d = await api('GET', `/changes?since=${since}`);
+    // The server keeps two days of changes, so after a long sleep everything is loaded afresh.
+    const old = Date.now() - checkedAt > 864e5;
+    checkedAt = Date.now();
+    since = Math.max(since, d.cursor ?? 0);
+    if (old || d.home || d.boards.length) {
+      S.tick++;
+      if (old || d.home) await loadHome();
+      if (old || d.boards.includes(S.board?.board.id)) await loadBoard(); else emit();
+    }
+  } catch (e) { if (e.status === 401) stopListening(); /* otherwise offline for a moment: the next check tries again */ }
+  checking = false;
+  checkIn(again ? 60 : Date.now() - activeAt < 120000 ? 5000 : 20000);
 }
-export const stopListening = () => { source?.close(); source = null; };
+function listen() {
+  if (listening) return;
+  listening = true; since = S.cursor; checkedAt = Date.now();
+  checkIn(5000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSoon(); });
+for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { const idle = Date.now() - activeAt > 120000; activeAt = Date.now(); if (idle) checkSoon(); }, { passive: true, capture: true });
+export const stopListening = () => { listening = false; clearTimeout(checkTimer); };
 
 // ---------- Changing tasks ----------
 export function patchItem(id, change) {
@@ -110,12 +127,18 @@ export async function bulk(ids, body, msg) {
   const undo = body.action === 'delete' || body.action === 'archive' ? () => save('POST', '/items/restore', { ids }) : null;
   if (msg) toast(msg, { undo });
 }
+const PIECE = 4e6; // the host accepts at most 4.5 MB per request
 export async function upload(itemId, colId, files) {
   for (const f of files) {
     const t = toast(`Uploading ${f.name}…`, { sticky: true });
     try {
-      const r = await fetch(`/api/items/${itemId}/files?name=${encodeURIComponent(f.name)}${colId ? `&col=${colId}` : ''}`, { method: 'POST', headers: { 'X-Worktable': '1', 'Content-Type': f.type || 'application/octet-stream' }, body: f });
-      const d = await r.json(); if (!r.ok) throw new Error(d.error);
+      let id = '';
+      for (let at = 0; at === 0 || at < f.size; at += PIECE) {
+        const r = await fetch(`/api/items/${itemId}/files?name=${encodeURIComponent(f.name)}${colId ? `&col=${colId}` : ''}${id && `&upload=${id}`}${at + PIECE < f.size ? '&more' : ''}`, { method: 'POST', headers: { 'X-Worktable': '1', 'Content-Type': f.type || 'application/octet-stream' }, body: f.slice(at, at + PIECE) });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong.');
+        id = d.upload;
+      }
+      checkSoon();
       drop(t); toast(`${f.name} uploaded`);
     } catch (e) { drop(t); toast(`${f.name} wasn't uploaded. ${e.message}`, { error: true }); }
   }

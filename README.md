@@ -1,14 +1,27 @@
 # Worktable
 
-A web app for planning projects and tracking your team's tasks. It runs on your own computer or server, and all data stays there.
+A web app for planning projects and tracking your team's tasks. It is a Next.js project that keeps its data in a Supabase (Postgres) database through Prisma, and runs on Vercel.
 
-## Start it
+## Put it online
 
-1. Double-click **Start Worktable.command**, or run `npm start` in this folder. It needs [Node.js](https://nodejs.org) 22.13 or newer.
-2. Open http://localhost:4300.
-3. Create the first account. It becomes the admin.
+1. **Create the database.** At https://supabase.com, create a project. Choose the **Mumbai (ap-south-1)** region and a database password made of letters and numbers.
+2. **Copy the connection string.** In the project, choose **Connect** and copy the **Transaction pooler** string, which uses port 6543. Put your password in place of `[YOUR-PASSWORD]`.
+3. **Import the code.** Push this folder to GitHub. At https://vercel.com, choose **Add New > Project** and pick the repository. Don't deploy yet.
+4. **Add the environment variables**, on the same page:
 
-Worktable runs only while that window is open and the drive holding this folder is connected.
+   | Name | Value |
+   | --- | --- |
+   | `DATABASE_URL` | The string from step 2 |
+   | `SETUP_CODE` | Something long that only you know |
+   | `CRON_SECRET` | Any long random text |
+   | `APP_TIMEZONE` | `Asia/Kolkata`, or your own time zone |
+
+5. **Deploy.** The tables are created during the build.
+6. **Create the admin account.** Open the address Vercel shows, and enter the setup code with your details.
+
+The app runs in Mumbai (`bom1` in `vercel.json`). If your database is in another region, change that line to the [nearest Vercel region](https://vercel.com/docs/regions): every click makes several database requests, so distance is noticeable.
+
+Every deployment, including previews, updates the tables of the database it is given. Use a second Supabase project for previews if you plan to change the table design.
 
 ## Turn on email
 
@@ -22,48 +35,24 @@ Gmail doesn't accept your normal password here. Turn on 2-Step Verification for 
 
 With email on, Worktable sends invitations, password resets, task assignments, mentions and due-date reminders.
 
-## Let your team in
+## Run it on your computer
 
-**Same office network.** Copy `.env.example` to `.env`, set `HOST=0.0.0.0` and `APP_URL=http://YOUR-COMPUTER-IP:4300`, and restart. This traffic isn't encrypted, so use it only on a network you trust.
+It needs [Node.js](https://nodejs.org) 22.13 or newer and a Postgres database, such as a second Supabase project.
 
-**From anywhere.** The simplest way is Render, below. It looks after the server and the secure address for you.
+1. Copy `.env.example` to `.env` and set `DATABASE_URL`.
+2. Run `npm install` once.
+3. Run `npm run dev` and open http://localhost:4300. It creates any missing tables first.
 
-### Put it online with Render
+If `.env` holds the same `DATABASE_URL` as Vercel, both show the same data.
 
-Expect about $8.25 a month: $7 for the server and $1.25 for a 5 GB disk, plus tax. That was the price in December 2026; check https://render.com/pricing. The free plan won't work, because it has no permanent disk and can't send email.
+Don't run the `npm install prisma` commands from Supabase's setup page. They replace the Prisma version this project needs.
 
-1. **Put the code on GitHub.** Create an account at https://github.com and install [GitHub Desktop](https://desktop.github.com). Choose **File > Add Local Repository**, pick this folder, and accept the offer to create a repository. Commit the files, then choose **Publish repository** and keep the code **private**. Your data, `.env` file and passwords are left out automatically.
-2. **Create the server.** Sign up at https://render.com with GitHub and add a card. Choose **New > Blueprint**, connect the repository and choose **Deploy Blueprint**. The settings come from `render.yaml`. Check the region in that file first, because it can't be changed later.
-3. **Copy the setup code.** Open the `worktable` service in Render, then **Environment**, and copy the value of `SETUP_CODE`.
-4. **Create the admin account.** Open the `https://….onrender.com` address shown at the top of the service, and enter the setup code with your details.
-5. **Set up email** as described above, and send yourself a test.
+## Good to know
 
-To use your own address, such as `work.example.com`, add it under **Settings > Custom Domains** in Render and follow the steps shown. Then enter it in Worktable under **Settings > Web address used in emailed links**.
-
-Whenever you publish a change to the code on GitHub, Render updates the app. It is unavailable for a few seconds while that happens.
-
-Render keeps a daily snapshot of the whole disk for seven days, and Worktable keeps its own daily database copies in `/var/data/backups`. For database problems, use Worktable's copies: Render warns that restoring a snapshot can damage a database. Both are stored with Render, so if you need a copy elsewhere, download one with Render's [file transfer steps](https://render.com/docs/disks#transferring-files).
-
-### Or run your own server
-
-Use a server that has a permanent disk:
-
-1. Copy this folder to the server without `node_modules`, then run `npm ci --omit=dev` there. A `Dockerfile` is included if you prefer containers; keep its `/data` folder on a permanent volume.
-2. In `.env`, set `APP_URL=https://your-address`, `SETUP_CODE`, `TRUST_PROXY=1` and `TZ`.
-3. Put a web server with HTTPS in front. With [Caddy](https://caddyserver.com) the whole configuration is:
-
-   ```
-   work.example.com {
-       reverse_proxy 127.0.0.1:4300 {
-           flush_interval -1
-       }
-   }
-   ```
-4. Keep it running with a service manager such as systemd, or your host's own.
-
-Hosts that erase the disk on each update, such as serverless platforms, will lose your data. Run one copy only; it isn't built to run on several servers at once.
-
-To bring existing data along, stop Worktable and copy the `data` folder too.
+- **Live updates** arrive within about 5 seconds while you are working, and 20 seconds when you pause.
+- **Reminders** are checked every 15 minutes while anyone has the app open, and once each morning otherwise. Vercel's free plan allows only one scheduled run a day.
+- **Files** are stored in the database, up to 25 MB each. Supabase's free plan has limited database space, so keep large files elsewhere and link to them.
+- **Free plans** have conditions. Vercel's is for personal, non-commercial use, and Supabase pauses free projects that go unused. Check their current terms before relying on this for a business.
 
 ## Who can do what
 
@@ -78,10 +67,16 @@ Private boards are visible only to the people on them.
 
 ## Backups
 
-Everything is in the `data` folder: the database, uploaded files and settings, including the email password. Worktable also saves a daily copy of the database in `data/backups` and keeps the last seven. Those copies are on the same disk and don't include uploaded files, so copy the whole `data` folder somewhere else regularly, with Worktable stopped.
+Supabase's free plan doesn't include downloadable backups. To save a copy, install the Postgres tools and run this with the **Session pooler** string (port 5432):
 
-To restore a daily copy, stop Worktable, replace `data/worktable.db` with the copy, and start it again.
+```
+pg_dump "YOUR-CONNECTION-STRING" --schema=public -Fc -f worktable.dump
+```
 
-## Other settings
+The copy includes uploaded files and the saved email password, so keep it private.
 
-`.env.example` lists every option. Run `npm test` to check the app after changing its code.
+## Changing the code
+
+- `public/` holds the screens, `server/` the rules and database queries, and `app/api` connects them to Next.js.
+- `prisma/schema.prisma` describes the tables. After changing it, add a migration with `npx prisma migrate dev`.
+- `npm test` builds the app and checks it against a temporary Postgres that it starts itself.

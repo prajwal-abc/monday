@@ -1,6 +1,6 @@
 {
   "name": "worktable",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Team work management: boards, tasks, automations and dashboards",
@@ -8,13 +8,28 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "start": "node server/index.js",
-    "test": "node --test tests/app.test.js"
+    "generate": "node scripts/vendor.mjs && node node_modules/prisma/build/index.js generate",
+    "migrate": "node node_modules/prisma/build/index.js migrate deploy",
+    "dev": "npm run generate && npm run migrate && node node_modules/next/dist/bin/next dev -p 4300",
+    "build": "npm run generate && node node_modules/next/dist/bin/next build",
+    "vercel-build": "npm run generate && npm run migrate && node node_modules/next/dist/bin/next build",
+    "start": "node node_modules/next/dist/bin/next start -p 4300",
+    "test": "npm run build && node --test tests/*.test.js"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "htm": "^3.1.1",
+    "next": "^16.5.3",
     "nodemailer": "^11.4.1",
-    "preact": "^11.3.0"
+    "pg": "^8.23.1",
+    "preact": "^11.3.0",
+    "prisma": "7.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "17.12.0-beta.19"
   }
 }

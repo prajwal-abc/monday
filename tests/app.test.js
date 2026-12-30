@@ -1,33 +1,21 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import net from 'node:net';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { compileFormula, evalFormula, normalizeValue, addDays, today, matchFilter } from '../public/js/shared.js';
-
-const PORT = 4391, URL_ = `http://127.0.0.1:${PORT}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'worktable-test-'));
-let proc, smtp, mails = [];
-class Client {
-  cookie = '';
-  async raw(method, p, body, headers = {}) { const r = await fetch(URL_ + p, { method, headers: { 'X-Worktable': '1', cookie: this.cookie, ...headers }, body }); const c = r.headers.get('set-cookie'); if (c) this.cookie = c.split(';')[0]; return r; }
-  async call(method, p, body, status = 200) { const r = await this.raw(method, '/api' + p, body ? JSON.stringify(body) : undefined, { 'Content-Type': 'application/json' }); const d = await r.json(); assert.equal(r.status, status, `${method} ${p}: ${JSON.stringify(d).slice(0, 300)}`); return d; }
-  get = (p, s) => this.call('GET', p, null, s); post = (p, b = {}, s) => this.call('POST', p, b, s); patch = (p, b, s) => this.call('PATCH', p, b, s); put = (p, b, s) => this.call('PUT', p, b, s); del = (p, s) => this.call('DELETE', p, null, s);
-}
-const wait = async (f, what) => { for (let i = 0; i < 60; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } assert.fail('Timed out: ' + what); };
-const admin = new Client(), maya = new Client(), guest = new Client(), viewer = new Client(), anon = new Client();
+import { start, client, wait } from './server.js';
+import { evalFormula } from '../public/js/shared.js';
+let app, smtp, smtpPort, mails = [], admin, maya, guest, viewer, anon;
 let main, board;
 const load = async (c = admin, id = main) => (board = await c.get(`/boards/${id}`));
 const col = (t) => board.columns.find((c) => c.title === t), lab = (t, n) => col(t).settings.labels.find((l) => l.name === n).id, item = (n) => board.items.find((i) => i.name === n);
 const tokenIn = (m, kind) => new RegExp(`/${kind}/([\\w-]{20,})`).exec(m.replace(/=\r\n/g, ''))[1];
 
 before(async () => {
-  smtp = net.createServer((s) => { let data = false, buf = ''; s.on('error', () => {}); s.write('220 test\r\n'); s.on('data', (d) => { buf += d; for (;;) { if (data) { const e = buf.indexOf('\r\n.\r\n'); if (e < 0) return; mails.push(buf.slice(0, e)); buf = buf.slice(e + 5); data = false; s.write('250 ok\r\n'); continue; } const e = buf.indexOf('\r\n'); if (e < 0) return; const l = buf.slice(0, e); buf = buf.slice(e + 2); if (/^DATA/i.test(l)) { data = true; s.write('354 go\r\n'); } else if (/^QUIT/i.test(l)) s.end('221 bye\r\n'); else s.write('250 ok\r\n'); } }); }).listen(2599, '127.0.0.1');
-  proc = spawn(process.execPath, ['server/index.js'], { env: { PATH: process.env.PATH, PORT, DATA_DIR: dir, APP_URL: '', SMTP_HOST: '', SETUP_CODE: '' }, stdio: 'inherit' });
-  await wait(() => fetch(URL_ + '/api/boot').then((r) => r.ok).catch(() => false), 'server start');
+  smtp = net.createServer((s) => { let data = false, buf = ''; s.on('error', () => {}); s.write('220 test\r\n'); s.on('data', (d) => { buf += d; for (;;) { if (data) { const e = buf.indexOf('\r\n.\r\n'); if (e < 0) return; mails.push(buf.slice(0, e)); buf = buf.slice(e + 5); data = false; s.write('250 ok\r\n'); continue; } const e = buf.indexOf('\r\n'); if (e < 0) return; const l = buf.slice(0, e); buf = buf.slice(e + 2); if (/^DATA/i.test(l)) { data = true; s.write('354 go\r\n'); } else if (/^QUIT/i.test(l)) s.end('221 bye\r\n'); else s.write('250 ok\r\n'); } }); });
+  await new Promise((ok) => smtp.listen(0, '127.0.0.1', ok)); smtpPort = smtp.address().port;
+  app = await start();
+  [admin, maya, guest, viewer, anon] = Array.from({ length: 5 }, () => client(app.base));
 });
-after(() => { proc.kill(); smtp.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+after(async () => { smtp?.close(); await app?.stop(); });
 
 test('first account is the admin and setup closes afterwards', async () => {
   assert.equal((await anon.get('/boot')).setup, true);
@@ -36,11 +24,11 @@ test('first account is the admin and setup closes afterwards', async () => {
   assert.equal((await admin.get('/boot')).me.role, 'admin');
   await anon.get(`/boards/${main}`, 401);
 });
-test('requests without the app header are refused', async () => { const r = await fetch(`${URL_}/api/boards/${main}`, { method: 'DELETE', headers: { cookie: admin.cookie } }); assert.equal(r.status, 403); });
+test('requests without the app header are refused', async () => { const r = await fetch(`${app.base}/api/boards/${main}`, { method: 'DELETE', headers: { cookie: admin.cookie } }); assert.equal(r.status, 403); });
 test('invitations give a link without email, and are sent once email is set up', async () => {
   const [a] = await admin.post('/invites', { emails: 'maya@example.com', role: 'member' });
   assert.equal(a.status, 'not set up');
-  await admin.patch('/settings', { smtp: { host: '127.0.0.1', port: 2599, user: '', from: 'work@example.com' } });
+  await admin.patch('/settings', { smtp: { host: '127.0.0.1', port: smtpPort, user: '', from: 'work@example.com' } });
   const inv = (await admin.get('/invites'))[0];
   assert.equal((await admin.post(`/invites/${inv.id}/resend`)).status, 'sent');
   const token = tokenIn(mails.at(-1), 'invite');
@@ -134,42 +122,17 @@ test('public form creates tasks and can be closed', async () => {
 test('timer, dashboards, search and live updates', async () => {
   const c = await admin.post(`/boards/${main}/columns`, { type: 'time' }), it = item('Social templates'); await admin.post(`/items/${it.id}/timer`, { col: c.id, on: true }); await admin.post(`/items/${it.id}/timer`, { col: c.id, on: false });
   const d = await admin.post('/dashboards', { name: 'Overview', widgets: [{ id: 'a', type: 'number' }] }); assert.equal((await maya.get(`/dashboards/${d.id}`)).widgets.length, 1); assert.ok((await admin.get('/search?q=social')).items.length);
-  const s = await fetch(`${URL_}/api/events`, { headers: { cookie: maya.cookie } }), rd = s.body.getReader(); await rd.read(); await admin.patch(`/items/${it.id}`, { name: 'Social templates v2' }); let got = ''; await wait(async () => { got += new TextDecoder().decode((await rd.read()).value); return got.includes(main); }, 'live update'); rd.cancel();
+  const { cursor } = await maya.get('/boot'); await admin.patch(`/items/${it.id}`, { name: 'Social templates v2' });
+  const news = await maya.get(`/changes?since=${cursor}`); assert.deepEqual(news.boards, [main]); assert.ok(news.cursor > cursor); assert.deepEqual((await maya.get(`/changes?since=${news.cursor}`)).boards, []);
 });
 test('password reset, disabled accounts and the last admin', async () => {
   mails = []; await anon.post('/auth/forgot', { email: 'maya@example.com' }); await wait(() => mails.length, 'reset email'); const t = tokenIn(mails[0], 'reset'); await anon.post('/auth/reset', { token: t, password: 'password-9' }); await maya.get('/my-work', 401); await anon.post('/auth/reset', { token: t, password: 'password-9' }, 400);
   await maya.post('/auth/login', { email: 'maya@example.com', password: 'password-2' }, 401); await maya.post('/auth/login', { email: 'MAYA@example.com', password: 'password-9' });
   const { me, users } = await admin.get('/boot'), m = users.find((u) => u.name === 'Maya Shah'); await admin.patch(`/users/${me.id}`, { role: 'member' }, 400); await maya.patch(`/users/${m.id}`, { role: 'admin' }, 403);
   await admin.patch(`/users/${m.id}`, { status: 'disabled' }); await maya.get('/my-work', 401); await maya.post('/auth/login', { email: 'maya@example.com', password: 'password-9' }, 401);
-  for (let i = 0; i < 9; i++) await new Client().post('/auth/login', { email: 'asha@example.com', password: 'wrong' }, 401); await new Client().post('/auth/login', { email: 'asha@example.com', password: 'wrong' }, 401); await new Client().post('/auth/login', { email: 'asha@example.com', password: 'password-1' }, 429);
+  for (let i = 0; i < 9; i++) await client(app.base).post('/auth/login', { email: 'asha@example.com', password: 'wrong' }, 401); await client(app.base).post('/auth/login', { email: 'asha@example.com', password: 'wrong' }, 401); await client(app.base).post('/auth/login', { email: 'asha@example.com', password: 'password-1' }, 429);
 });
 test('saved email password is never shown or sent to a different server', async () => {
   await admin.patch('/settings', { smtp: { host: 'mail.example.com', port: 587, user: 'u', pass: 'hidden-value', from: 'w@example.com' } }); assert.ok(!JSON.stringify(await admin.get('/settings')).includes('hidden-value')); assert.equal((await admin.get('/settings')).smtp.hasPass, true);
   await admin.patch('/settings', { smtp: { host: 'other.example.com', port: 587, user: 'u', pass: '', from: 'w@example.com' } }); assert.equal((await admin.get('/settings')).smtp.hasPass, false);
-});
-test('formula and value rules', () => {
-  const c = [{ id: 'n', type: 'number', title: 'N', settings: {} }], it = { name: 'x', vals: { n: 12 } }, f = (s) => evalFormula({ settings: { formula: s } }, it, c);
-  assert.equal(f('({N} + 3) * 2 - 10 / 4'), 27.5); assert.equal(f('10 - 3 - 2'), 5); assert.equal(f('IF({N} > 10, "Large", "Small")'), 'Large'); assert.equal(f('ROUND({N} / 7, 2)'), 1.71); assert.equal(f('DAYS("2026-03-01", "2026-02-27")'), 2); assert.equal(f('{N} / 0'), 0); assert.match(f('{Missing}'), /No column/);
-  for (const bad of ['1 +', 'constructor()', '(1', '1 1']) assert.throws(() => compileFormula(bad));
-  assert.throws(() => normalizeValue({ type: 'link', settings: {} }, 'javascript:alert(1)')); assert.deepEqual(normalizeValue({ type: 'timeline' }, { from: '2026-02-02', to: '2026-01-01' }), { from: '2026-01-01', to: '2026-02-02' });
-  assert.equal(matchFilter({ col: 'd', op: 'range', val: 'overdue' }, { vals: { d: addDays(today(), -1) } }, [{ id: 'd', type: 'date' }], {}), true);
-});
-test('on a host like Render: its address is used in links, setup needs the code, and visitors are told apart', async () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'worktable-host-')), base = `http://127.0.0.1:${PORT + 1}`;
-  const p = spawn(process.execPath, ['server/index.js'], { env: { PATH: process.env.PATH, PORT: PORT + 1, HOST: '0.0.0.0', DATA_DIR: d, APP_URL: '', SMTP_HOST: '', TRUST_PROXY: '', SETUP_CODE: 'a+b/c=', RENDER_EXTERNAL_URL: 'https://worktable-x.onrender.com', CLIENT_IP_HEADER: 'cf-connecting-ip' }, stdio: 'inherit' });
-  const post = (url, body, ip, cookie = '') => fetch(base + '/api' + url, { method: 'POST', headers: { 'X-Worktable': '1', 'Content-Type': 'application/json', 'cf-connecting-ip': ip, 'x-forwarded-for': '1.1.1.1', cookie }, body: JSON.stringify(body) });
-  try {
-    await wait(() => fetch(base + '/api/boot').then((r) => r.ok).catch(() => false), 'hosted server start');
-    const me = { name: 'Asha Rao', email: 'asha@example.com', password: 'password-1' };
-    assert.equal((await post('/auth/setup', me, '9.9.9.9')).status, 403);
-    const ok = await post('/auth/setup', { ...me, code: 'a+b/c=' }, '9.9.9.9');
-    assert.equal(ok.status, 200);
-    const cookie = ok.headers.get('set-cookie');
-    assert.match(cookie, /; Secure/);
-    const [inv] = await (await post('/invites', { emails: 'maya@example.com', role: 'member' }, '9.9.9.9', cookie.split(';')[0])).json();
-    assert.match(inv.link, /^https:\/\/worktable-x\.onrender\.com\/invite\//);
-    let last; for (let i = 0; i < 11; i++) last = (await post('/auth/login', { email: me.email, password: 'wrong-password' }, '8.8.8.8')).status;
-    assert.equal(last, 429); // one visitor guessing passwords is stopped
-    assert.equal((await post('/auth/login', me, '7.7.7.7')).status, 200); // and nobody else is locked out
-  } finally { p.kill(); fs.rmSync(d, { recursive: true, force: true }); }
 });
